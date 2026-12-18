@@ -17,6 +17,7 @@ import (
 	vmlifecycle "github.com/Nwflower/reims-go/internal/lifecycle"
 	"github.com/Nwflower/reims-go/internal/macos/reims"
 	"github.com/Nwflower/reims-go/internal/plugin"
+	"github.com/Nwflower/reims-go/internal/plugin/builtin"
 	rt "github.com/Nwflower/reims-go/internal/runtime"
 )
 
@@ -39,6 +40,8 @@ func TestResumeVMRegistersSavedGuestToolsWithoutUnicodeInput(t *testing.T) {
 		manifest          string
 		unicodeInput      bool
 		windowDrop        bool
+		withPlugins       bool
+		disableInput      bool
 		savedConfig       bool
 		preRegistered     bool
 		concurrentUpdate  bool
@@ -52,6 +55,10 @@ func TestResumeVMRegistersSavedGuestToolsWithoutUnicodeInput(t *testing.T) {
 		{name: "failure keeps concurrent registration update", savedConfig: true, concurrentUpdate: true, resumeErr: resumeErr},
 		{name: "failure keeps replacement registration", savedConfig: true, concurrentReplace: true, resumeErr: resumeErr},
 		{name: "resume preserves both window bridges", savedConfig: true, unicodeInput: true, windowDrop: true,
+			manifest: `{"commit":"window-bridges","capabilities":["win32-unicode-input","window-file-drop"]}`},
+		{name: "active input plugin preserves both bridges", savedConfig: true, unicodeInput: true, windowDrop: true, withPlugins: true,
+			manifest: `{"commit":"window-bridges","capabilities":["win32-unicode-input","window-file-drop"]}`},
+		{name: "disabled input plugin preserves drop and clipboard", savedConfig: true, unicodeInput: true, windowDrop: true, withPlugins: true, disableInput: true,
 			manifest: `{"commit":"window-bridges","capabilities":["win32-unicode-input","window-file-drop"]}`},
 		{name: "Unicode input failure rolls back new registration", savedConfig: true, unicodeInput: true, resumeErr: resumeErr,
 			manifest: `{"commit":"unicode","capabilities":["win32-unicode-input"]}`},
@@ -85,7 +92,11 @@ func TestResumeVMRegistersSavedGuestToolsWithoutUnicodeInput(t *testing.T) {
 			var port int
 			var saved guesttools.VMConfig
 			if tc.savedConfig {
-				srv = guesttools.NewServer(nil)
+				if tc.withPlugins {
+					srv = guesttools.NewTransportServer(nil)
+				} else {
+					srv = guesttools.NewServer(nil)
+				}
 				var err error
 				port, err = srv.Start(-1)
 				if err != nil {
@@ -135,7 +146,7 @@ func TestResumeVMRegistersSavedGuestToolsWithoutUnicodeInput(t *testing.T) {
 				}},
 				onResume: func(req driver.ResumeRequest) {
 					var wantEnv []string
-					if tc.unicodeInput && tc.savedConfig {
+					if tc.unicodeInput && tc.savedConfig && !tc.disableInput {
 						wantEnv = append(wantEnv, fmt.Sprintf("REIMS_GO_INPUT_URL=http://127.0.0.1:%d/v1/host-text", port), "REIMS_GO_INPUT_TOKEN="+saved.Token)
 					}
 					if tc.windowDrop && tc.savedConfig {
@@ -150,6 +161,9 @@ func TestResumeVMRegistersSavedGuestToolsWithoutUnicodeInput(t *testing.T) {
 					}
 					if tc.savedConfig {
 						ping(http.StatusOK)
+						if tc.withPlugins && (!srv.IsClipboardActive() || !srv.HasRoute("/v1/clipboard")) {
+							t.Error("resume lost the clipboard bridge")
+						}
 						if tc.concurrentReplace {
 							srv.UnregisterVM(name)
 						}
@@ -163,6 +177,24 @@ func TestResumeVMRegistersSavedGuestToolsWithoutUnicodeInput(t *testing.T) {
 				resumeErr: tc.resumeErr,
 			}
 			reg := plugin.NewRegistry(nil)
+			var mgr *plugin.Manager
+			if tc.withPlugins {
+				var err error
+				mgr, err = plugin.NewManager(plugin.ManagerOptions{DataRoot: cfg.DataRoot, HostVersion: "0.0.0"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(mgr.Close)
+				reg = mgr.Registry()
+				err = builtin.RegisterAll(reg, builtin.HostCallbacks{
+					EnsureGuestTools: func() (*guesttools.Server, int, error) { return srv, port, nil },
+				}, func(id string, _ bool) bool {
+					return id == builtin.IDGuestTools || id == builtin.IDClipboard || (id == builtin.IDInput && !tc.disableInput)
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := reg.Register(plugin.PluginDef{
 				Manifest: plugin.Manifest{ID: "test.resume", Version: "1.0.0"},
 				Source:   plugin.SourceBuiltin,
@@ -175,8 +207,12 @@ func TestResumeVMRegistersSavedGuestToolsWithoutUnicodeInput(t *testing.T) {
 				t.Fatal(err)
 			}
 			reg.Reconcile(t.Context())
+			if tc.withPlugins && reg.IsActive(builtin.IDInput) == tc.disableInput {
+				t.Fatal("unexpected input plugin state")
+			}
 			a := &App{
 				cfg:          cfg,
+				pluginMgr:    mgr,
 				guestTools:   srv,
 				lifecycleSvc: vmlifecycle.New(reg, driver.NewRouter(reg, nil), nil),
 				vm:           vmInventoryController{transitions: map[string]string{}},

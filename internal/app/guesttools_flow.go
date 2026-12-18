@@ -166,6 +166,14 @@ func (a *App) buildGuestToolsImage(vmName, vmDir string) error {
 	return buildToolsHFSImage(a.guestToolsImagePath(vmName), cfg)
 }
 
+// The no-plugin-manager fallback supplies host input directly.
+func (a *App) hostInputEnabled() bool {
+	a.mu.Lock()
+	mgr := a.pluginMgr
+	a.mu.Unlock()
+	return mgr == nil || mgr.Registry().IsActive(builtin.IDInput)
+}
+
 // startGuestToolsServer starts the shared localhost HTTP bridge once. Only the
 // Guest Tools plugin and the no-plugin-manager fallback may call it; created
 // reports whether this call made a new server.
@@ -186,10 +194,7 @@ func (a *App) startGuestToolsServer() (srv *guesttools.Server, port int, created
 		srv.SetDropAckHandler(a.handleHostDropAck)
 		srv.SetDropPasteHandler(a.handleHostDropPaste)
 		srv.SetHostTextHandler(func(vmKey, vmName, text string) {
-			a.mu.Lock()
-			mgr := a.pluginMgr
-			a.mu.Unlock()
-			if mgr != nil && !mgr.Registry().IsActive(builtin.IDInput) {
+			if !a.hostInputEnabled() {
 				return
 			}
 			a.injectRemoteTextRef(vmKey, vmName, "", text)

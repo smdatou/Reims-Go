@@ -180,15 +180,14 @@ func TestGuestToolsInputBridgeEnvGating(t *testing.T) {
 	if env := dispatch([]string{"win32-unicode-input"}); env["REIMS_GO_DROP_URL"] != "" || env["REIMS_GO_DROP_TOKEN"] != "" {
 		t.Fatal("drop environment injected without window-file-drop")
 	}
-	checkDrop := func() {
+	checkDrop := func(env map[string]string) {
 		t.Helper()
-		env := dispatch([]string{"window-file-drop"})
 		want := gtSrv.HostDropToken("", "mac")
 		if want == "" || env["REIMS_GO_DROP_TOKEN"] != want || env["REIMS_GO_DROP_URL"] != fmt.Sprintf("http://127.0.0.1:%d/v1/host-drop", gtSrv.Port()) {
 			t.Fatal("incorrect host drop environment")
 		}
 	}
-	checkDrop()
+	checkDrop(dispatch([]string{"window-file-drop"}))
 
 	// Fixed runtime + active builtin.input plugin -> env vars injected.
 	env := dispatch([]string{"win32-unicode-input"})
@@ -200,9 +199,13 @@ func TestGuestToolsInputBridgeEnvGating(t *testing.T) {
 	if err := reg.SetDesired(context.Background(), IDInput, false); err != nil {
 		t.Fatal(err)
 	}
-	checkDrop()
-	if env := dispatch([]string{"win32-unicode-input"}); env["REIMS_GO_INPUT_URL"] != "" || env["REIMS_GO_INPUT_TOKEN"] != "" {
-		t.Fatalf("with input plugin disabled: unexpected input bridge env %v", env)
+	env = dispatch([]string{"win32-unicode-input", "window-file-drop", "window-text-drop"})
+	checkDrop(env)
+	if env["REIMS_GO_INPUT_URL"] != "" || env["REIMS_GO_INPUT_TOKEN"] != "" {
+		t.Fatal("disabled input plugin injected input bridge credentials")
+	}
+	if !gtSrv.IsClipboardActive() || !gtSrv.HasRoute("/v1/clipboard") {
+		t.Fatal("disabling host input disabled clipboard sync")
 	}
 }
 

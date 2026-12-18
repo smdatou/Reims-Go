@@ -125,7 +125,7 @@ func (a *App) resumeVMWithMode(driverID, name string, headless bool, guard *cont
 		cfg := a.runtimeConfig()
 		active, rerr := rt.ResolveActive(&cfg)
 		hasRuntime := rerr == nil && active != nil
-		unicodeInput := hasRuntime && active.Manifest.HasCapability("win32-unicode-input")
+		unicodeInput := hasRuntime && active.Manifest.HasCapability("win32-unicode-input") && a.hostInputEnabled()
 		windowDrop := hasRuntime && active.Manifest.HasCapability("window-file-drop")
 		extraEnv, newRegistration, newRegGen = a.registerResumeGuestTools(vm, epoch, unicodeInput, windowDrop)
 	}

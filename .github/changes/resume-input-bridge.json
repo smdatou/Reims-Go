@@ -1,0 +1,7 @@
+{
+  "group": "fixes",
+  "order": 0,
+  "authors": ["smdatou"],
+  "zh": "关闭宿主输入服务与 IME 桥接后，恢复挂起的虚拟机也会保留这一设置。剪贴板互通和拖拽仍可独立使用。",
+  "en": "Resuming a suspended VM now respects the disabled Host Input and IME Bridge setting. Clipboard sync and drag and drop remain available independently."
+}
